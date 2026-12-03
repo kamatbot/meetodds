@@ -44,7 +44,7 @@ A production App Store/TestFlight submission still needs signing, app-icon/marke
 
 ## Pair ChatGPT once
 
-The companion uses Node 22+, OpenSSL and the official Codex CLI on your Mac. Install/sign in under your own account. A dedicated Codex home keeps this integration separate from your coding-agent configuration.
+The companion uses an official Node 24 LTS build (24.5 or newer, with bundled OpenSSL 3.5), the OpenSSL command-line tool and the official Codex CLI on your Mac. Install/sign in under your own account. A dedicated Codex home keeps this integration separate from your coding-agent configuration.
 
 ```sh
 # From repository root; replace the hostname with your Mac's actual LAN/VPN name.
@@ -55,6 +55,8 @@ node ios/companion/server.mjs serve 0.0.0.0
 ```
 
 `init` prints pairing JSON. Paste it directly into **MeetOdds → Settings → ChatGPT subscription → Pair Mac**. It contains a secret: do not post it in issues, chat logs or screenshots. The iOS client verifies the pinned SHA-256 certificate and its hostname/validity before sending the pairing token. The token is stored in the iOS Keychain as device-only; Codex's login uses the Mac credential store. Certificates expire after a year; rotate by initializing a new private directory and pairing again.
+
+The companion prefers X25519MLKEM768 hybrid key exchange with TLS 1.3. iOS 26 offers this group by default through URLSession. Clients that offer only classical groups can still connect. The hybrid exchange protects session confidentiality against later quantum decryption. Server authentication still uses the pinned classical certificate, so existing pairings can be used after upgrading Node and restarting the companion. [Apple TLS security](https://support.apple.com/guide/security/tls-security-sec100a75d12/web)
 
 Override the local configuration directory with `MEETODDS_COMPANION_HOME=/private/path` when needed. Never point it at your normal Codex home. The default `.private` folder is ignored by Git and protected with owner-only permissions. Initialization refuses to overwrite an existing pairing identity.
 
