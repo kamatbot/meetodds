@@ -10,6 +10,9 @@ import { BridgeError, withCodex, readAccountAndModels, createSummary, safeEnviro
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_HOME = join(HERE, '.private');
+// A separate first group tuple prefers the hybrid exchange, even if the
+// client initially sends only a classical share. DEFAULT retains fallback.
+const TLS_GROUPS = 'X25519MLKEM768/DEFAULT';
 const TEMPLATE_IDS = ['standard_meeting', 'daily_standup', 'mayur_product_review', 'mayur_decision_review', 'mayur_pm_one_on_one'];
 export function authorized(header, token) {
   if (typeof header !== 'string' || header.length > 512) return false;
@@ -83,12 +86,24 @@ async function main() {
     const result = spawnSync('codex', ['login'], { env: safeEnvironment(join(home, 'codex')), stdio: 'inherit' });
     if (result.status !== 0) throw new Error('ChatGPT sign-in did not complete.'); return;
   }
-  if (command !== 'serve') throw new Error('Commands: init <https-url>, login, serve [bind-address]. Node 22+ and official Codex CLI are required.');
+  if (command !== 'serve') throw new Error('Commands: init <https-url>, login, serve [bind-address]. Node 24 LTS (24.5 or newer) and official Codex CLI are required.');
   const config = JSON.parse(await readFile(join(home, 'pairing.json'), 'utf8'));
   const templates = Object.fromEntries(await Promise.all(TEMPLATE_IDS.map(async id => [id, JSON.parse(await readFile(join(HERE, '../../frontend/src-tauri/templates', `${id}.json`), 'utf8'))])));
   const codexHome = join(home, 'codex');
   const execute = (input, signal) => withCodex(codexHome, signal, (rpc, cwd) => input ? createSummary(rpc, { ...input, cwd, signal }) : readAccountAndModels(rpc));
-  const server = createServer({ key: await readFile(join(home, 'private-key.pem')), cert: await readFile(join(home, 'certificate.pem')), minVersion: 'TLSv1.2', maxHeaderSize: 8192 }, handler({ token: config.token, templates, execute }));
+  const key = await readFile(join(home, 'private-key.pem'));
+  const cert = await readFile(join(home, 'certificate.pem'));
+  let server;
+  try {
+    server = createServer({
+      key, cert, minVersion: 'TLSv1.2', ecdhCurve: TLS_GROUPS, maxHeaderSize: 8192,
+    }, handler({ token: config.token, templates, execute }));
+  } catch (error) {
+    if (error.code === 'ERR_CRYPTO_OPERATION_FAILED' && error.message === 'Failed to set ECDH curve') {
+      throw new Error('Hybrid TLS requires Node 24 LTS (24.5 or newer) with OpenSSL 3.5 and X25519MLKEM768 enabled. Install the official Node 24 build.', { cause: error });
+    }
+    throw error;
+  }
   server.requestTimeout = 180_000; server.headersTimeout = 10_000; server.keepAliveTimeout = 5000;
   server.maxConnections = 8;
   const port = Number(new URL(config.url).port || 443);
